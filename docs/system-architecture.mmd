@@ -1,0 +1,37 @@
+flowchart TD
+    U[Employee / Administrator]
+
+    FE[React + TypeScript Frontend]
+
+    API[FastAPI Backend]
+
+    AUTH[Authentication and Authorization]
+    TICKET[Ticket Management]
+    DOC[Document Processing]
+    RAG[RAG Pipeline]
+    MON[Monitoring and Logging]
+
+    DB[(PostgreSQL)]
+    EMB[HuggingFace Embeddings]
+    CH[(ChromaDB)]
+    GEM[Gemini API]
+
+    U --> FE
+    FE --> API
+
+    API --> AUTH
+    API --> TICKET
+    API --> DOC
+    API --> RAG
+    API --> MON
+
+    AUTH --> DB
+    TICKET --> DB
+    DOC --> EMB
+    EMB --> CH
+
+    RAG --> EMB
+    RAG --> CH
+    RAG --> GEM
+
+    MON --> DB
