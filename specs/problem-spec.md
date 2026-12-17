@@ -231,4 +231,4 @@ A Dockerized, AI-enabled full-stack employee support application with:
 - CI/CD automation.
 - Complete technical documentation.
 
-**Final Goal:** Deliver a functional, evaluated, secure, and demonstrable AI-enabled full-stack application suitable for a controlled pilot environment.
+**Final Goal:** Deliver a functional, evaluated, secure, and demonstrable AI-enabled full-stack application suitable for a controlled pilot environment.Get-ChildItem specs -File | Select-Object Name, Length
