@@ -58,3 +58,6 @@ Thumbs.db
 *.backup-*
 
 *.backup.*
+
+# Local source backups
+*.before-ticket-details

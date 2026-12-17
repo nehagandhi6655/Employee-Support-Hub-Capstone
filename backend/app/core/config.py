@@ -1,4 +1,4 @@
-﻿import os
+import os
 from functools import lru_cache
 from pathlib import Path
 
@@ -58,6 +58,11 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     gemini_model: str = ""
 
+    # AI Provider
+    ai_provider: str = "gemini"
+    groq_api_key: str = ""
+    groq_model: str = "openai/gpt-oss-20b"
+
     # Embeddings
     embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
 
@@ -66,7 +71,7 @@ class Settings(BaseSettings):
 
     # RAG
     rag_top_k: int = 5
-    rag_similarity_threshold: float = 0.40
+    rag_similarity_threshold: float = 0.55
 
     # Monitoring
     enable_ai_logging: bool = True

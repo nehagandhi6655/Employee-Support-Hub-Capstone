@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import axios from 'axios'
 import {
   LayoutDashboard, Ticket, PlusCircle, LogOut,
@@ -78,6 +78,7 @@ function App() {
   const [userName, setUserName] = useState('')
   const [page, setPage] = useState('dashboard')
   const [tickets, setTickets] = useState<TicketType[]>([])
+  const [selectedTicket, setSelectedTicket] = useState<TicketType | null>(null)
   const [loading, setLoading] = useState(false)
   const [isRegister, setIsRegister] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
@@ -372,6 +373,20 @@ function App() {
     }
   }
 
+  async function openTicketDetails(id: number) {
+    setLoading(true)
+    setError('')
+    try {
+      const response = await axios.get(`${API}/tickets/${id}`, { headers })
+      setSelectedTicket(response.data)
+      setPage('ticket-details')
+    } catch (err: any) {
+      setError(err.response?.data?.detail || 'Unable to load ticket details.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
   async function updateTicket(id: number, status: string) {
     try {
       await axios.patch(`${API}/tickets/${id}`, { status }, { headers })
@@ -643,7 +658,7 @@ function App() {
                 <button className="text-btn" onClick={() => setPage('tickets')}>View all tickets</button>
               </div>
 
-              <TicketTable tickets={tickets.slice(0, 5)} role={role} onUpdate={updateTicket} />
+              <TicketTable tickets={tickets.slice(0, 5)} role={role} onUpdate={updateTicket} onOpen={openTicketDetails} />
 
               <div className="activity-panel">
                 <div className="activity-heading">
@@ -672,13 +687,42 @@ function App() {
             </>
           )}
 
+          {page === 'ticket-details' && selectedTicket && (
+            <div className="form-card">
+              <div className="section-heading">
+                <div>
+                  <h1>Ticket Details</h1>
+                  <p>Support request #{selectedTicket.id}</p>
+                </div>
+                <button
+                  type="button"
+                  className="text-btn"
+                  onClick={() => {
+                    setSelectedTicket(null)
+                    setPage('tickets')
+                  }}
+                >
+                  Back to Tickets
+                </button>
+              </div>
+
+              <h2>{selectedTicket.title}</h2>
+              <p><strong>Description:</strong></p>
+              <p>{selectedTicket.description}</p>
+              <p><strong>Category:</strong> {selectedTicket.category}</p>
+              <p><strong>Priority:</strong> {selectedTicket.priority}</p>
+              <p><strong>Status:</strong> {selectedTicket.status.replace('_', ' ')}</p>
+              <p><strong>Created:</strong> {new Date(selectedTicket.created_at).toLocaleString()}</p>
+            </div>
+          )}
+
           {page === 'tickets' && (
             <>
               <div className="section-heading">
                 <div><h1>{role === 'admin' ? 'All Support Tickets' : 'My Tickets'}</h1><p>Track and manage support requests.</p></div>
                 <Search size={22} />
               </div>
-              {loading ? <p>Loading tickets...</p> : <TicketTable tickets={tickets} role={role} onUpdate={updateTicket} />}
+              {loading ? <p>Loading tickets...</p> : <TicketTable tickets={tickets} role={role} onUpdate={updateTicket} onOpen={openTicketDetails} />}
             </>
           )}
 
@@ -1043,10 +1087,11 @@ function formatMetric(value: number | null, suffix: string) {
   return value === null ? 'Not available' : `${value}${suffix}`
 }
 
-function TicketTable({ tickets, role, onUpdate }: {
+function TicketTable({ tickets, role, onUpdate, onOpen }: {
   tickets: TicketType[]
   role: string
   onUpdate: (id: number, status: string) => void
+  onOpen: (id: number) => void
 }) {
   if (!tickets.length) return <div className="empty-state"><Ticket size={35} /><h3>No tickets yet</h3><p>Your support requests will appear here.</p></div>
 
@@ -1057,7 +1102,7 @@ function TicketTable({ tickets, role, onUpdate }: {
         <tbody>
           {tickets.map(ticket => (
             <tr key={ticket.id}>
-              <td><strong>#{ticket.id} {ticket.title}</strong></td>
+              <td><button type="button" className="ticket-title-btn" onClick={() => onOpen(ticket.id)}>#{ticket.id} {ticket.title}</button></td>
               <td>{ticket.category}</td>
               <td><span className={`priority ${ticket.priority}`}>{ticket.priority}</span></td>
               <td><span className={`status ${ticket.status}`}>{ticket.status.replace('_', ' ')}</span></td>

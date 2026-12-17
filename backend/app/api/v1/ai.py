@@ -1,4 +1,5 @@
-﻿from time import perf_counter
+import logging
+from time import perf_counter
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
@@ -10,6 +11,8 @@ from app.models.ai_request_log import AIRequestLog
 from app.models.user import User
 from app.schemas.ai import AIAnswer, AIQuestion
 from app.services.rag_service import answer_question
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["AI Assistant"])
 
@@ -36,6 +39,7 @@ def ask_ai(
     try:
         result = answer_question(request.question)
     except Exception:  # noqa: BLE001
+        logger.exception("AI policy question failed")
         db.add(AIRequestLog(
             user_id=current_user.id,
             model_name=settings.gemini_model or "not-configured",

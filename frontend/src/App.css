@@ -98,6 +98,17 @@ button { cursor: pointer; }
 .section-heading h1, .section-heading h2 { margin: 0 0 6px; }
 .section-heading p, .form-card > p { color: #9297a9; font-size: 14px; }
 .text-btn { border: 0; background: none; color: #6d60d6; font-weight: 600; }
+.ticket-title-btn {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: #6d60d6;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.ticket-title-btn:hover { text-decoration: underline; }
 .table-wrap { background: white; border: 1px solid #e9eaf0; border-radius: 13px; overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; text-align: left; min-width: 650px; }
 th { color: #9297a9; font-size: 11px; text-transform: uppercase; letter-spacing: .7px; background: #fafaff; }
