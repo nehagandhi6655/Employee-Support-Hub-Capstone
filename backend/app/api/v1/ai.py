@@ -42,7 +42,7 @@ def ask_ai(
         logger.exception("AI policy question failed")
         db.add(AIRequestLog(
             user_id=current_user.id,
-            model_name=settings.gemini_model or "not-configured",
+            model_name=settings.groq_model or "not-configured",
             request_type="policy_question",
             prompt_tokens=None,
             completion_tokens=None,
@@ -61,7 +61,7 @@ def ask_ai(
     metrics = result.pop("_metrics", {})
     db.add(AIRequestLog(
         user_id=current_user.id,
-        model_name=metrics.get("model_name", settings.gemini_model or "not-configured"),
+        model_name=metrics.get("model_name", settings.groq_model or "not-configured"),
         request_type="policy_question",
         prompt_tokens=metrics.get("prompt_tokens"),
         completion_tokens=metrics.get("completion_tokens"),

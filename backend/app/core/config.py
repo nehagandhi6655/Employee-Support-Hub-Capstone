@@ -54,24 +54,12 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 30
 
-    # Gemini
-    gemini_api_key: str = ""
-    gemini_model: str = ""
-
-    # AI Provider
-    ai_provider: str = "gemini"
+    # AI provider
     groq_api_key: str = ""
     groq_model: str = "openai/gpt-oss-20b"
 
-    # Embeddings
-    embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
-
-    # ChromaDB
-    chroma_persist_directory: str = "./chroma_data"
-
     # RAG
     rag_top_k: int = 5
-    rag_similarity_threshold: float = 0.55
 
     # Monitoring
     enable_ai_logging: bool = True

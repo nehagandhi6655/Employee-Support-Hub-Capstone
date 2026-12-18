@@ -1,9 +1,6 @@
-from functools import lru_cache
 from time import perf_counter
 
 import requests
-
-from google import genai
 
 from app.core.config import settings
 from app.rag.vector_store import search_documents
@@ -26,15 +23,6 @@ insufficient, respond exactly with INSUFFICIENT_POLICY_EVIDENCE. Be concise.
 """
 
 
-@lru_cache(maxsize=1)
-def get_gemini_client():
-    """Create and cache the Gemini API client."""
-    return genai.Client(
-        api_key=settings.gemini_api_key,
-        http_options=genai.types.HttpOptions(timeout=90_000),
-    )
-
-
 def answer_question(question: str) -> dict:
     """Answer an employee question using relevant policy evidence."""
 
@@ -48,7 +36,7 @@ def answer_question(question: str) -> dict:
         top_k=settings.rag_top_k,
     )
     metrics = {
-        "model_name": settings.gemini_model or "not-configured",
+        "model_name": settings.groq_model or "not-configured",
         "retrieval_duration_ms": round(
             (perf_counter() - retrieval_started) * 1000
         ),
@@ -56,24 +44,14 @@ def answer_question(question: str) -> dict:
         "completion_tokens": None,
     }
 
-    # Step 2: Filter passages using cosine distance.
-    threshold = settings.rag_similarity_threshold
-
-    relevant_passages = []
-
-    for document, metadata, distance in zip(
-        results["documents"],
-        results["metadatas"],
-        results["distances"],
-    ):
-        if distance <= threshold:
-            relevant_passages.append(
-                {
-                    "document": document,
-                    "metadata": metadata,
-                    "distance": distance,
-                }
-            )
+    # PostgreSQL full-text search returns matching passages directly.
+    relevant_passages = [
+        {"document": document, "metadata": metadata}
+        for document, metadata in zip(
+            results["documents"], results["metadatas"], strict=True
+        )
+        if document.strip()
+    ]
 
     if not relevant_passages:
         return {
@@ -82,18 +60,6 @@ def answer_question(question: str) -> dict:
             "supported": False,
             "_metrics": metrics,
         }
-
-    # Keep passages close to the best cosine-distance match.
-    best_distance = min(
-        passage["distance"] for passage in relevant_passages
-    )
-    relevance_margin = 0.10
-
-    relevant_passages = [
-        passage
-        for passage in relevant_passages
-        if passage["distance"] <= best_distance + relevance_margin
-    ]
 
     # Step 3: Prepare relevant evidence and citations.
     evidence_parts = []
@@ -134,63 +100,39 @@ Answer concisely using only the supplied policy evidence.
 """
 
     # Step 4: Generate a grounded answer.
-    if settings.ai_provider.casefold() == "groq":
-        if not settings.groq_api_key.strip() or not settings.groq_model.strip():
-            raise RuntimeError("Groq configuration is incomplete.")
+    if not settings.groq_api_key.strip() or not settings.groq_model.strip():
+        raise RuntimeError("Groq configuration is incomplete.")
 
-        response = requests.post(
-            "https://api.groq.com/openai/v1/chat/completions",
-            headers={
-                "Authorization": f"Bearer {settings.groq_api_key}",
-                "Content-Type": "application/json",
-            },
-            json={
-                "model": settings.groq_model,
-                "messages": [
-                    {"role": "system", "content": SYSTEM_INSTRUCTION},
-                    {"role": "user", "content": prompt},
-                ],
-                "max_completion_tokens": 1024,
-                "temperature": 0.2,
-            },
-            timeout=90,
-        )
-        response.raise_for_status()
-        response_data = response.json()
+    response = requests.post(
+        "https://api.groq.com/openai/v1/chat/completions",
+        headers={
+            "Authorization": f"Bearer {settings.groq_api_key}",
+            "Content-Type": "application/json",
+        },
+        json={
+            "model": settings.groq_model,
+            "messages": [
+                {"role": "system", "content": SYSTEM_INSTRUCTION},
+                {"role": "user", "content": prompt},
+            ],
+            "max_completion_tokens": 1024,
+            "temperature": 0.2,
+        },
+        timeout=90,
+    )
+    response.raise_for_status()
+    response_data = response.json()
 
-        usage = response_data.get("usage", {})
-        metrics["prompt_tokens"] = usage.get("prompt_tokens")
-        metrics["completion_tokens"] = usage.get("completion_tokens")
+    usage = response_data.get("usage", {})
+    metrics["prompt_tokens"] = usage.get("prompt_tokens")
+    metrics["completion_tokens"] = usage.get("completion_tokens")
 
-        choices = response_data.get("choices", [])
-        generated_answer = (
-            choices[0].get("message", {}).get("content") or ""
-        ).strip() if choices else ""
+    choices = response_data.get("choices", [])
+    generated_answer = (
+        choices[0].get("message", {}).get("content") or ""
+    ).strip() if choices else ""
 
-        metrics["model_name"] = settings.groq_model
-
-    else:
-        if not settings.gemini_api_key.strip() or not settings.gemini_model.strip():
-            raise RuntimeError("Gemini configuration is incomplete.")
-
-        response = get_gemini_client().models.generate_content(
-            model=settings.gemini_model,
-            contents=prompt,
-            config=genai.types.GenerateContentConfig(
-                system_instruction=SYSTEM_INSTRUCTION,
-            ),
-        )
-
-        usage = getattr(response, "usage_metadata", None)
-        if usage is not None:
-            prompt_tokens = getattr(usage, "prompt_token_count", None)
-            completion_tokens = getattr(usage, "candidates_token_count", None)
-            if isinstance(prompt_tokens, int):
-                metrics["prompt_tokens"] = prompt_tokens
-            if isinstance(completion_tokens, int):
-                metrics["completion_tokens"] = completion_tokens
-
-        generated_answer = (response.text or "").strip()
+    metrics["model_name"] = settings.groq_model
 
     # Step 5: Apply safe fallback.
     if (

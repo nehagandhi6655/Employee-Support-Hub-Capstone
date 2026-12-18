@@ -20,7 +20,7 @@ COPY backend/migrations ./migrations
 COPY backend/alembic.ini ./
 COPY data/sample_policies /workspace/data/sample_policies
 
-RUN mkdir -p /workspace/data/uploads /workspace/chroma_data
+RUN mkdir -p /workspace/data/uploads
 
 EXPOSE 8000
 

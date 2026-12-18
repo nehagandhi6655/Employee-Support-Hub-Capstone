@@ -20,13 +20,7 @@ def score_case(
     """Score one retrieval/answer pair against its dataset expectations."""
     documents = retrieval.get("documents", [])
     metadatas = retrieval.get("metadatas", [])
-    distances = retrieval.get("distances", [])
     passages = list(zip(documents[:top_k], metadatas[:top_k]))
-    ranked_passages = list(zip(
-        documents[:top_k],
-        metadatas[:top_k],
-        distances[:top_k],
-    ))
     expected_source = case.get("expected_source")
     expected_section = case.get("expected_section")
 
@@ -43,21 +37,9 @@ def score_case(
     recall = float(first_relevant is not None)
     reciprocal_rank = 1 / first_relevant if first_relevant else 0.0
 
-    eligible_distances = [
-        distance
-        for _, _, distance in ranked_passages
-        if distance <= similarity_threshold
-    ]
-    if eligible_distances:
-        best_distance = min(eligible_distances)
-        context_passages = [
-            (document, metadata)
-            for document, metadata, distance in ranked_passages
-            if distance <= similarity_threshold
-            and distance <= best_distance + relevance_margin
-        ]
-    else:
-        context_passages = []
+    # Full-text search already filters and ranks matching chunks. There is no
+    # vector distance threshold to apply to its results.
+    context_passages = passages
 
     section_relevant = [
         metadata.get("source") == expected_source

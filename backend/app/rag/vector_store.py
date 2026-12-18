@@ -1,88 +1,80 @@
-from functools import lru_cache
-from pathlib import Path
+from sqlalchemy import func
 
-import chromadb
-
-from app.core.config import settings
-from app.rag.embeddings import embed_query, embed_texts
-
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
-CHROMA_PATH = PROJECT_ROOT / settings.chroma_persist_directory
+from app.core.database import SessionLocal
+from app.models.document import Document
+from app.models.policy_chunk import PolicyChunk
 
 
-@lru_cache(maxsize=1)
-def get_vector_store():
-    """Create or retrieve the persistent ChromaDB collection."""
-    client = chromadb.PersistentClient(path=str(CHROMA_PATH))
+def add_documents(ids: list[str], texts: list[str], metadatas: list[dict]) -> None:
+    """Store extracted policy chunks in PostgreSQL."""
+    if not ids or len(ids) != len(texts) or len(ids) != len(metadatas):
+        raise ValueError("Invalid policy document data.")
 
-    collection = client.get_or_create_collection(
-        name="employee_support_policies",
-        metadata={"hnsw:space": "cosine"},
-    )
-
-    return collection
-
-
-def add_documents(
-    ids: list[str],
-    texts: list[str],
-    metadatas: list[dict],
-) -> None:
-    """Generate embeddings and store policy passages."""
-    if not ids or not texts or not metadatas:
-        raise ValueError("IDs, texts and metadata cannot be empty.")
-
-    if not (len(ids) == len(texts) == len(metadatas)):
-        raise ValueError("IDs, texts and metadata must have equal lengths.")
-
-    collection = get_vector_store()
-    embeddings = embed_texts(texts)
-
-    collection.upsert(
-        ids=ids,
-        documents=texts,
-        embeddings=embeddings,
-        metadatas=metadatas,
-    )
+    with SessionLocal() as db:
+        for text, metadata in zip(texts, metadatas, strict=True):
+            db.add(
+                PolicyChunk(
+                    document_id=int(metadata["document_id"]),
+                    content=text,
+                    # Keep the legacy column populated until a future schema
+                    # migration can remove it without breaking older installs.
+                    embedding=[0.0] * 384,
+                    page=int(metadata["page"]),
+                    section_title=str(metadata["section_title"]),
+                    source=str(metadata["source"]),
+                )
+            )
+        db.commit()
 
 
 def delete_document_chunks(document_id: int) -> int:
-    """Delete every indexed chunk belonging to one uploaded document."""
-    collection = get_vector_store()
-    existing = collection.get(
-        where={"document_id": document_id},
-        include=[],
-    )
-    ids = existing.get("ids", [])
-
-    if ids:
-        collection.delete(ids=ids)
-
-    return len(ids)
+    """Delete indexed chunks for one document."""
+    with SessionLocal() as db:
+        count = (
+            db.query(PolicyChunk)
+            .filter(PolicyChunk.document_id == document_id)
+            .delete(synchronize_session=False)
+        )
+        db.commit()
+        return count
 
 
 def search_documents(query: str, top_k: int = 5) -> dict:
-    """Retrieve the most relevant policy passages."""
+    """Retrieve matching passages using PostgreSQL full-text search."""
     if not query.strip():
         raise ValueError("Search query cannot be empty.")
-
     if top_k < 1:
         raise ValueError("top_k must be at least 1.")
 
-    collection = get_vector_store()
+    with SessionLocal() as db:
+        search_query = func.websearch_to_tsquery("english", query)
+        search_vector = func.to_tsvector("english", PolicyChunk.content)
+        rank = func.ts_rank_cd(search_vector, search_query)
 
-    if collection.count() == 0:
-        return {"ids": [], "documents": [], "metadatas": [], "distances": []}
+        results = (
+            db.query(PolicyChunk, Document, rank.label("rank"))
+            .join(Document, PolicyChunk.document_id == Document.id)
+            .filter(search_vector.op("@@")(search_query))
+            .filter(Document.is_active.is_(True))
+            .filter(Document.processing_status == "processed")
+            .order_by(rank.desc())
+            .limit(top_k)
+            .all()
+        )
 
-    results = collection.query(
-        query_embeddings=[embed_query(query)],
-        n_results=min(top_k, collection.count()),
-        include=["documents", "metadatas", "distances"],
-    )
-
-    return {
-        "ids": results["ids"][0],
-        "documents": results["documents"][0],
-        "metadatas": results["metadatas"][0],
-        "distances": results["distances"][0],
-    }
+        return {
+            "ids": [str(chunk.id) for chunk, document, score in results],
+            "documents": [chunk.content for chunk, document, score in results],
+            "metadatas": [
+                {
+                    "document_id": chunk.document_id,
+                    "title": document.title,
+                    "section_title": chunk.section_title,
+                    "page": chunk.page,
+                    "source": chunk.source,
+                }
+                for chunk, document, score in results
+            ],
+            # Retained for clients using the previous retrieval response shape.
+            "distances": [0.0 for chunk, document, score in results],
+        }
