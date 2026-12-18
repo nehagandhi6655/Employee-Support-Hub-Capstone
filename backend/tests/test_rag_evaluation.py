@@ -7,7 +7,78 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.monitoring.rag_evaluation import aggregate_scores, score_case
+from app.rag.vector_store import _normalize_policy_query
 from app.services import rag_service
+
+
+@pytest.mark.parametrize(
+    ("question", "expected_query"),
+    [
+        ("casual leave", "casual leave"),
+        (
+            "How many casual leave days does an employee receive?",
+            "casual leave days",
+        ),
+        ("What is the annual CL entitlement?", "casual leave days calendar year"),
+        ("When is casual leave credited?", "casual leave credited"),
+        ("What is the leave entitlement?", "casual leave days calendar year"),
+        ("What is my annual leave balance?", "casual leave days calendar year"),
+        ("How many leave days?", "casual leave days"),
+    ],
+)
+def test_natural_leave_questions_normalize_to_policy_terms(question, expected_query):
+    assert _normalize_policy_query(question) == expected_query
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "casual leave",
+        "How many casual leave days does an employee receive?",
+        "What is the annual CL entitlement?",
+        "When is casual leave credited?",
+    ],
+)
+def test_leave_question_answer_includes_policy_source(monkeypatch, question):
+    policy_text = (
+        "Every employee gets 12 days of casual leave (CL) and 8 days of sick "
+        "leave (SL) per calendar year. Leave is credited on 1 January."
+    )
+    monkeypatch.setattr(
+        rag_service,
+        "search_documents",
+        lambda query, top_k: {
+            "ids": ["chunk-1"],
+            "documents": [policy_text],
+            "metadatas": [{
+                "title": "Employee Leave Policy",
+                "section_title": "Leave entitlement",
+                "page": 2,
+                "source": "leave-policy.pdf",
+            }],
+        },
+    )
+
+    class FakeResponse:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"choices": [{"message": {"content": "The policy provides 12 casual leave days per calendar year, credited on 1 January."}}]}
+
+    monkeypatch.setattr(rag_service.requests, "post", lambda *args, **kwargs: FakeResponse())
+    monkeypatch.setattr(rag_service.settings, "groq_api_key", "test-only-key")
+    monkeypatch.setattr(rag_service.settings, "groq_model", "test-model")
+
+    result = rag_service.answer_question(question)
+
+    assert result["supported"] is True
+    assert result["sources"] == [{
+        "document": "Employee Leave Policy",
+        "section": "Leave entitlement",
+        "page": 2,
+        "source": "leave-policy.pdf",
+    }]
 
 
 def test_groq_request_uses_bounded_timeout(monkeypatch):

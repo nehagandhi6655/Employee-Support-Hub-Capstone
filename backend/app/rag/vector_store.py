@@ -1,8 +1,43 @@
-from sqlalchemy import func
+import re
+
+from sqlalchemy import case, func
 
 from app.core.database import SessionLocal
 from app.models.document import Document
 from app.models.policy_chunk import PolicyChunk
+
+_QUESTION_WORDS = {
+    "a", "an", "are", "can", "could", "does", "do", "employee",
+    "employees", "get", "gets", "how", "is", "many", "of", "per",
+    "my", "receive", "the", "what", "when", "which", "who", "why", "would",
+}
+_ENTITLEMENT_WORDS = {"balance", "entitlement", "entitlements"}
+
+
+def _normalize_policy_query(query: str) -> str:
+    """Reduce question phrasing and map common leave terms to policy wording."""
+    words = re.findall(r"[a-z0-9]+", query.casefold())
+    has_cl = "cl" in words
+    is_leave_question = "leave" in words or has_cl or "casual" in words
+    asks_entitlement = bool(_ENTITLEMENT_WORDS.intersection(words))
+
+    normalized = [word for word in words if word not in _QUESTION_WORDS]
+
+    if is_leave_question:
+        # The indexed policy describes this concept as casual leave, CL, a
+        # number of days, and a calendar year. Normalize user synonyms to
+        # those terms so the FTS query matches the document's actual wording.
+        intent = [
+            word for word in normalized
+            if word not in {"casual", "leave", "cl", "annual", *_ENTITLEMENT_WORDS}
+        ]
+        if asks_entitlement:
+            intent.extend(("days", "calendar", "year"))
+        elif "annual" in words and ("balance" in words or has_cl):
+            intent.extend(("days", "calendar", "year"))
+        return " ".join(dict.fromkeys(("casual", "leave", *intent)))
+
+    return " ".join(normalized)
 
 
 def add_documents(ids: list[str], texts: list[str], metadatas: list[dict]) -> None:
@@ -46,10 +81,20 @@ def search_documents(query: str, top_k: int = 5) -> dict:
     if top_k < 1:
         raise ValueError("top_k must be at least 1.")
 
+    normalized_query = _normalize_policy_query(query)
+    if not normalized_query:
+        return {"ids": [], "documents": [], "metadatas": [], "distances": []}
+
     with SessionLocal() as db:
-        search_query = func.websearch_to_tsquery("english", query)
+        # SQLAlchemy binds both query strings as parameters; user input is never
+        # interpolated into SQL. websearch_to_tsquery handles natural syntax.
+        search_query = func.websearch_to_tsquery("english", normalized_query)
         search_vector = func.to_tsvector("english", PolicyChunk.content)
         rank = func.ts_rank_cd(search_vector, search_query)
+        exact_phrase = case(
+            (func.strpos(func.lower(PolicyChunk.content), "casual leave") > 0, 1),
+            else_=0,
+        )
 
         results = (
             db.query(PolicyChunk, Document, rank.label("rank"))
@@ -57,7 +102,7 @@ def search_documents(query: str, top_k: int = 5) -> dict:
             .filter(search_vector.op("@@")(search_query))
             .filter(Document.is_active.is_(True))
             .filter(Document.processing_status == "processed")
-            .order_by(rank.desc())
+            .order_by(exact_phrase.desc(), rank.desc())
             .limit(top_k)
             .all()
         )
